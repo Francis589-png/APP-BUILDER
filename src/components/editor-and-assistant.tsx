@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { getIdeSuggestions } from '@/app/actions';
+import { getIdeSuggestions, triggerBuild } from '@/app/actions';
 import { Bot, Cpu, Package, PackageCheck, Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -31,14 +31,15 @@ class MainActivity : AppCompatActivity() {
 export function EditorAndAssistant() {
   const [code, setCode] = useState(placeholderCode);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isSuggesting, setIsSuggesting] = useState(false);
+  const [isBuilding, setIsBuilding] = useState(false);
   const { toast } = useToast();
 
   const handleGetSuggestions = async () => {
-    setIsLoading(true);
+    setIsSuggesting(true);
     setSuggestions([]);
     const result = await getIdeSuggestions(code);
-    setIsLoading(false);
+    setIsSuggesting(false);
 
     if (result.error) {
       toast({
@@ -48,6 +49,25 @@ export function EditorAndAssistant() {
       });
     } else if (result.suggestions) {
       setSuggestions(result.suggestions);
+    }
+  };
+
+  const handleTriggerBuild = async () => {
+    setIsBuilding(true);
+    const result = await triggerBuild();
+    setIsBuilding(false);
+
+    if (result.error) {
+      toast({
+        variant: 'destructive',
+        title: 'Build Failed to Start',
+        description: result.error,
+      });
+    } else {
+      toast({
+        title: 'Build Started',
+        description: 'A new build has been triggered on GitHub Actions. Check the Build History for progress.',
+      });
     }
   };
 
@@ -82,33 +102,33 @@ export function EditorAndAssistant() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
             <div className="md:col-span-1 space-y-4">
-               <Button onClick={handleGetSuggestions} disabled={isLoading} className="w-full">
-                {isLoading ? (
+               <Button onClick={handleGetSuggestions} disabled={isSuggesting || isBuilding} className="w-full">
+                {isSuggesting ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
                   <Bot className="mr-2 h-4 w-4" />
                 )}
-                {isLoading ? 'Analyzing...' : 'Get IDE Suggestions'}
+                {isSuggesting ? 'Analyzing...' : 'Get IDE Suggestions'}
               </Button>
               <div className="space-y-2">
-                <Button className="w-full" variant="secondary">
-                  <Package className="mr-2 h-4 w-4" />
-                  Build APK
-                </Button>
-                <Button className="w-full">
-                  <PackageCheck className="mr-2 h-4 w-4" />
-                  Build AAB
+                <Button onClick={handleTriggerBuild} disabled={isBuilding} className="w-full" variant="secondary">
+                   {isBuilding ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Package className="mr-2 h-4 w-4" />
+                  )}
+                  {isBuilding ? 'Building...' : 'Build APK & AAB'}
                 </Button>
               </div>
             </div>
             <div className="md:col-span-2">
-              {isLoading && (
+              {isSuggesting && (
                  <div className="flex items-center justify-center h-full min-h-[150px]">
                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
                    <p className="ml-4 text-muted-foreground">Generating suggestions...</p>
                  </div>
               )}
-              {!isLoading && suggestions.length > 0 && (
+              {!isSuggesting && suggestions.length > 0 && (
                   <Alert>
                     <Cpu className="h-4 w-4" />
                     <AlertTitle>IDE Suggestions</AlertTitle>
@@ -121,7 +141,7 @@ export function EditorAndAssistant() {
                     </AlertDescription>
                   </Alert>
               )}
-              {!isLoading && suggestions.length === 0 && (
+              {!isSuggesting && suggestions.length === 0 && (
                   <div className="flex flex-col items-center justify-center text-center p-8 border-2 border-dashed rounded-lg h-full min-h-[150px]">
                       <Bot className="h-8 w-8 text-muted-foreground mb-2" />
                       <p className="text-muted-foreground">AI suggestions will appear here.</p>
