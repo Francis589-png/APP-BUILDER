@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, Package, Clock, CheckCircle, XCircle, Loader2, RefreshCw } from 'lucide-react';
+import { Download, Package, Clock, CheckCircle, XCircle, Loader2, RefreshCw, AlertTriangle, CircleSlash } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,15 +11,19 @@ import { useToast } from '@/hooks/use-toast';
 import { formatDistanceToNow } from 'date-fns';
 
 
-type Build = {
-  id: string;
+type Artifact = {
+  id: number;
   name: string;
+  archive_download_url: string;
+};
+
+type Build = {
+  id: number;
   status: 'completed' | 'in_progress' | 'queued';
   conclusion: 'success' | 'failure' | 'cancelled' | null;
   created_at: string;
   html_url: string;
-  // This would be constructed to point to your artifact download endpoint
-  downloadUrl?: string; 
+  artifacts: Artifact[];
 };
 
 const getBuildStatus = (build: Build) => {
@@ -43,6 +47,8 @@ const StatusIcon = ({ status }: { status: string }) => {
       return <Loader2 className="h-4 w-4 animate-spin text-blue-500" />;
     case 'Failed':
       return <XCircle className="h-4 w-4 text-red-500" />;
+    case 'Cancelled':
+        return <CircleSlash className="h-4 w-4 text-muted-foreground" />;
     default:
       return null;
   }
@@ -64,20 +70,100 @@ export function BuildHistory() {
         });
         setBuilds([]);
       } else {
-        // Here you would transform the GitHub API response to the Build type.
-        // For example, you would determine the download URL for each artifact.
-        const transformedBuilds = (fetchedBuilds || []).map(b => ({
-            ...b,
-            downloadUrl: b.conclusion === 'success' ? `${b.html_url.substring(0, b.html_url.lastIndexOf('/'))}/artifacts` : undefined
-        }));
-        setBuilds(transformedBuilds as Build[]);
+        setBuilds(fetchedBuilds as Build[]);
       }
     });
   };
 
   useEffect(() => {
     fetchBuilds();
+    // Refresh builds every 30 seconds
+    const interval = setInterval(fetchBuilds, 30000);
+    return () => clearInterval(interval);
   }, []);
+
+  const renderArtifacts = (build: Build) => {
+    const status = getBuildStatus(build);
+
+    if (build.artifacts.length === 0) {
+      return (
+         <TableRow key={build.id}>
+            <TableCell>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <AlertTriangle className="h-4 w-4"/>
+                <span>No artifacts produced</span>
+              </div>
+            </TableCell>
+            <TableCell>
+                <div className="flex items-center gap-2">
+                    <StatusIcon status={status} />
+                    <span>{status}</span>
+                </div>
+            </TableCell>
+             <TableCell>
+                <div className="flex items-center gap-2 text-muted-foreground">
+                    <Clock className="h-4 w-4"/>
+                    {formatDistanceToNow(new Date(build.created_at), { addSuffix: true })}
+                </div>
+            </TableCell>
+            <TableCell className="text-right">
+                <Button asChild size="sm" variant="outline">
+                    <a href={build.html_url} target="_blank" rel="noopener noreferrer">
+                        View Run
+                    </a>
+                </Button>
+            </TableCell>
+        </TableRow>
+      );
+    }
+
+    return build.artifacts.map(artifact => {
+      const fileType = artifact.name.endsWith('.aab') ? 'AAB' : 'APK';
+      return (
+        <TableRow key={`${build.id}-${artifact.id}`}>
+          <TableCell>
+            <Badge variant={fileType === 'AAB' ? 'secondary' : 'default'} className="flex items-center w-fit">
+              <Package className="mr-1 h-3 w-3" />
+              {fileType}
+            </Badge>
+            <div className="text-xs text-muted-foreground mt-1 truncate" title={artifact.name}>
+                Run #{build.id}
+            </div>
+          </TableCell>
+          <TableCell>
+            <div className="flex items-center gap-2">
+              <StatusIcon status={status} />
+              <span>{status}</span>
+            </div>
+          </TableCell>
+          <TableCell>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                  <Clock className="h-4 w-4"/>
+                  {formatDistanceToNow(new Date(build.created_at), { addSuffix: true })}
+              </div>
+          </TableCell>
+          <TableCell className="text-right">
+            {status === 'Completed' ? (
+              <Button asChild size="sm">
+                {/* The archive_download_url requires authentication, which is tricky on the client.
+                    A better approach is a dedicated backend endpoint that streams the download.
+                    For this app, we link to the run page where user can download manually. */}
+                <a href={build.html_url} target="_blank" rel="noopener noreferrer">
+                  <Download className="mr-2 h-4 w-4" />
+                  Download
+                </a>
+              </Button>
+            ) : (
+              <Button size="sm" disabled>
+                <Download className="mr-2 h-4 w-4" />
+                Download
+              </Button>
+            )}
+          </TableCell>
+        </TableRow>
+      )
+    })
+  }
 
   return (
     <Card>
@@ -118,48 +204,7 @@ export function BuildHistory() {
                     </TableCell>
                 </TableRow>
             ) : (
-                builds.map((build) => {
-                    const status = getBuildStatus(build);
-                    const fileType = build.name.endsWith('.aab') ? 'AAB' : 'APK';
-                    return (
-                      <TableRow key={build.id}>
-                        <TableCell>
-                          <Badge variant={fileType === 'AAB' ? 'secondary' : 'default'} className="flex items-center w-fit">
-                            <Package className="mr-1 h-3 w-3" />
-                            {fileType}
-                          </Badge>
-                          <div className="text-xs text-muted-foreground mt-1 truncate" title={build.name}>{build.name}</div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <StatusIcon status={status} />
-                            <span>{status}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                            <div className="flex items-center gap-2 text-muted-foreground">
-                                <Clock className="h-4 w-4"/>
-                                {formatDistanceToNow(new Date(build.created_at), { addSuffix: true })}
-                            </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {status === 'Completed' && build.downloadUrl ? (
-                            <Button asChild size="sm">
-                              <a href={build.downloadUrl} target="_blank" rel="noopener noreferrer">
-                                <Download className="mr-2 h-4 w-4" />
-                                Download
-                              </a>
-                            </Button>
-                          ) : (
-                            <Button size="sm" disabled>
-                              <Download className="mr-2 h-4 w-4" />
-                              Download
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )
-                })
+                builds.flatMap(renderArtifacts)
             )}
           </TableBody>
         </Table>

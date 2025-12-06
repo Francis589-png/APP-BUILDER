@@ -22,34 +22,69 @@ export async function getIdeSuggestions(code: string) {
 // NOTE: The 'any' type is used here because the structure of the GitHub API response can be complex.
 // For a production app, you would want to define more specific types based on the GitHub API documentation.
 export async function getBuildHistory(): Promise<{ builds?: any[]; error?: string }> {
-  // TODO: Replace this mock data with actual GitHub API calls.
-  // You will need to use the GitHub API to fetch workflow runs and their associated artifacts.
-  // 1. Authenticate with the GitHub API (usually with a Personal Access Token stored as an environment variable).
-  // 2. Use the 'List workflow runs for a repository' endpoint.
-  //    (e.g., GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs)
-  // 3. For each run, use the 'List workflow run artifacts' endpoint to get artifact details.
-  //    (e.g., GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts)
-  
-  // You'll need to know your repository owner, name, and the workflow ID from your `android-ci.yml` file.
+  const owner = process.env.GITHUB_OWNER;
+  const repo = process.env.GITHUB_REPO;
+  const token = process.env.GITHUB_TOKEN;
 
-  console.log("Fetching build history...");
-  // Simulating a network delay
-  await new Promise(resolve => setTimeout(resolve, 1000));
+  if (!owner || !repo || !token) {
+    return { error: 'GitHub environment variables (GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN) are not set.' };
+  }
+
+  const workflowFileName = 'android-ci.yml';
+  const githubApiUrl = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFileName}/runs`;
 
   try {
-    // This is where you would make your fetch call to the GitHub API.
-    // For now, we return mock data.
-    const mockBuilds = [
-      { id: 'run-1', name: 'app-debug.apk', status: 'completed', conclusion: 'success', created_at: new Date().toISOString(), html_url: '#', artifact_url_suffix: '1/artifacts' },
-      { id: 'run-2', name: 'app-debug-bundle.aab', status: 'completed', conclusion: 'success', created_at: new Date(Date.now() - 5 * 60000).toISOString(), html_url: '#', artifact_url_suffix: '2/artifacts' },
-      { id: 'run-3', name: 'app-debug.apk', status: 'completed', conclusion: 'failure', created_at: new Date(Date.now() - 10 * 60000).toISOString(), html_url: '#' },
-      { id: 'run-4', name: 'app-debug.apk', status: 'in_progress', conclusion: null, created_at: new Date(Date.now() - 15 * 60000).toISOString(), html_url: '#' },
-    ];
+    const response = await fetch(githubApiUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+       // Revalidate every 30 seconds
+      next: { revalidate: 30 }
+    });
 
-    return { builds: mockBuilds };
+    if (!response.ok) {
+      const errorData = await response.json();
+      console.error('GitHub API Error:', errorData);
+      return { error: `Failed to fetch workflow runs: ${errorData.message || response.statusText}` };
+    }
 
-  } catch (error) {
+    const { workflow_runs } = await response.json();
+
+    // For each run, fetch its artifacts
+    const buildsWithArtifacts = await Promise.all(workflow_runs.map(async (run: any) => {
+      const artifactsUrl = run.artifacts_url;
+      const artifactsResponse = await fetch(artifactsUrl, {
+         headers: {
+            Authorization: `Bearer ${token}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+        },
+        next: { revalidate: 30 }
+      });
+
+      if (!artifactsResponse.ok) {
+        console.error(`Failed to fetch artifacts for run ${run.id}`);
+        // Return the run without artifacts if fetching fails
+        return { ...run, artifacts: [] }; 
+      }
+
+      const { artifacts } = await artifactsResponse.json();
+      
+      // We only care about the APK and AAB for this app.
+      const relevantArtifacts = artifacts.filter((artifact: any) => 
+        !artifact.expired && (artifact.name.endsWith('.apk') || artifact.name.endsWith('.aab'))
+      );
+
+      return { ...run, artifacts: relevantArtifacts };
+    }));
+
+
+    return { builds: buildsWithArtifacts };
+
+  } catch (error: any) {
     console.error('Error fetching build history from GitHub:', error);
-    return { error: 'Failed to fetch build history.' };
+    return { error: `Failed to fetch build history: ${error.message}` };
   }
 }
